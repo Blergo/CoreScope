@@ -96,9 +96,6 @@ func Discover(ctx context.Context, cfg Config) (*Provider, error) {
 	return p, nil
 }
 
-// Metadata returns the discovery document's fields.
-func (p *Provider) Metadata() Metadata { return p.meta }
-
 // NewFlow returns fresh random state, nonce and PKCE verifier values for one
 // login attempt.
 func NewFlow() (state, nonce, verifier string, err error) {
@@ -223,14 +220,71 @@ func (p *Provider) basicAllowed() bool {
 }
 
 // Claims are the verified claims of one login. Raw holds every claim of the
-// ID token, with userinfo claims added where the ID token lacks them.
+// ID token, undecoded, with userinfo claims added where the ID token lacks
+// them; Values reads the free-form ones (roles, groups).
 type Claims struct {
 	Subject           string
 	Email             string
 	EmailVerified     bool
 	Name              string
 	PreferredUsername string
-	Raw               map[string]any
+	Raw               map[string]json.RawMessage
+}
+
+// idTokenClaims are the registered claims Verify checks.
+type idTokenClaims struct {
+	Iss   string   `json:"iss"`
+	Sub   string   `json:"sub"`
+	Aud   audience `json:"aud"`
+	Azp   string   `json:"azp"`
+	Exp   *float64 `json:"exp"`
+	Iat   *float64 `json:"iat"`
+	Nbf   *float64 `json:"nbf"`
+	Nonce string   `json:"nonce"`
+}
+
+// audience is "aud": one string or an array of strings.
+type audience []string
+
+func (a *audience) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*a = audience{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return errors.New("aud is neither a string nor an array of strings")
+	}
+	*a = many
+	return nil
+}
+
+// profileClaims are the standard claims copied into Claims.
+type profileClaims struct {
+	Sub               string   `json:"sub"`
+	Email             string   `json:"email"`
+	EmailVerified     flexBool `json:"email_verified"`
+	Name              string   `json:"name"`
+	PreferredUsername string   `json:"preferred_username"`
+}
+
+// flexBool accepts true/false and, as some providers send, "true"/"false".
+type flexBool bool
+
+func (f *flexBool) UnmarshalJSON(b []byte) error {
+	var v bool
+	if err := json.Unmarshal(b, &v); err == nil {
+		*f = flexBool(v)
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		*f = false
+		return nil
+	}
+	*f = flexBool(s == "true")
+	return nil
 }
 
 // Verify checks a raw ID token's signature, issuer, audience, expiry and
@@ -254,23 +308,26 @@ func (p *Provider) Verify(ctx context.Context, rawIDToken, nonce string) (*Claim
 	if err := p.keys.verify(ctx, hdr.Alg, hdr.Kid, []byte(parts[0]+"."+parts[1]), sig); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrVerify, err)
 	}
-	raw := map[string]any{}
+	raw := map[string]json.RawMessage{}
 	if err := decodeSegment(parts[1], &raw); err != nil {
 		return nil, fmt.Errorf("%w: payload: %v", ErrVerify, err)
 	}
-	if err := p.checkClaims(raw, nonce); err != nil {
+	var reg idTokenClaims
+	if err := decodeSegment(parts[1], &reg); err != nil {
+		return nil, fmt.Errorf("%w: claims: %v", ErrVerify, err)
+	}
+	if err := p.checkClaims(reg, nonce); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrVerify, err)
 	}
-	return claimsFrom(raw), nil
+	return claimsFrom(raw)
 }
 
-func (p *Provider) checkClaims(raw map[string]any, nonce string) error {
-	if s, _ := raw["iss"].(string); s != p.cfg.Issuer {
-		return fmt.Errorf("issuer %q", s)
+func (p *Provider) checkClaims(c idTokenClaims, nonce string) error {
+	if c.Iss != p.cfg.Issuer {
+		return fmt.Errorf("issuer %q", c.Iss)
 	}
-	auds := stringList(raw["aud"])
 	found := false
-	for _, a := range auds {
+	for _, a := range c.Aud {
 		if a == p.cfg.ClientID {
 			found = true
 		}
@@ -278,33 +335,32 @@ func (p *Provider) checkClaims(raw map[string]any, nonce string) error {
 	if !found {
 		return errors.New("audience does not include this client")
 	}
-	if azp, ok := raw["azp"].(string); ok && azp != "" && azp != p.cfg.ClientID {
+	if c.Azp != "" && c.Azp != p.cfg.ClientID {
 		return errors.New("authorized party is another client")
 	}
-	if len(auds) > 1 {
-		if azp, _ := raw["azp"].(string); azp != p.cfg.ClientID {
-			return errors.New("several audiences and no matching azp")
-		}
+	if len(c.Aud) > 1 && c.Azp != p.cfg.ClientID {
+		return errors.New("several audiences and no matching azp")
 	}
 	now := p.cfg.Now()
-	exp, ok := numClaim(raw["exp"])
-	if !ok || now.After(time.Unix(exp, 0).Add(clockSkew)) {
+	if c.Exp == nil || now.After(unixTime(*c.Exp).Add(clockSkew)) {
 		return errors.New("token expired")
 	}
-	if iat, ok := numClaim(raw["iat"]); ok && time.Unix(iat, 0).After(now.Add(clockSkew)) {
+	if c.Iat != nil && unixTime(*c.Iat).After(now.Add(clockSkew)) {
 		return errors.New("token issued in the future")
 	}
-	if nbf, ok := numClaim(raw["nbf"]); ok && time.Unix(nbf, 0).After(now.Add(clockSkew)) {
+	if c.Nbf != nil && unixTime(*c.Nbf).After(now.Add(clockSkew)) {
 		return errors.New("token not yet valid")
 	}
-	if n, _ := raw["nonce"].(string); nonce == "" || n != nonce {
+	if nonce == "" || c.Nonce != nonce {
 		return errors.New("nonce mismatch")
 	}
-	if s, _ := raw["sub"].(string); s == "" {
+	if c.Sub == "" {
 		return errors.New("no subject")
 	}
 	return nil
 }
+
+func unixTime(v float64) time.Time { return time.Unix(int64(v), 0) }
 
 // Userinfo fetches the userinfo endpoint and adds the claims the ID token
 // lacks to c. A provider without the endpoint leaves c unchanged. The
@@ -313,35 +369,40 @@ func (p *Provider) Userinfo(ctx context.Context, accessToken string, c *Claims) 
 	if p.meta.UserinfoEndpoint == "" || accessToken == "" {
 		return nil
 	}
-	info := map[string]any{}
+	info := map[string]json.RawMessage{}
 	if err := getJSON(ctx, p.cfg.HTTPClient, p.meta.UserinfoEndpoint, accessToken, &info); err != nil {
 		return fmt.Errorf("oidc: userinfo: %w", err)
 	}
-	if s, _ := info["sub"].(string); s != c.Subject {
+	var sub string
+	if err := json.Unmarshal(info["sub"], &sub); err != nil || sub != c.Subject {
 		return errors.New("oidc: userinfo names another subject")
 	}
+	merged := make(map[string]json.RawMessage, len(c.Raw)+len(info))
 	for k, v := range info {
-		if _, ok := c.Raw[k]; !ok {
-			c.Raw[k] = v
-		}
+		merged[k] = v
 	}
-	*c = *claimsFrom(c.Raw)
+	for k, v := range c.Raw { // the signed ID token wins
+		merged[k] = v
+	}
+	nc, err := claimsFrom(merged)
+	if err != nil {
+		return fmt.Errorf("oidc: userinfo: %w", err)
+	}
+	*c = *nc
 	return nil
 }
 
-func claimsFrom(raw map[string]any) *Claims {
-	c := &Claims{Raw: raw}
-	c.Subject, _ = raw["sub"].(string)
-	c.Email, _ = raw["email"].(string)
-	switch v := raw["email_verified"].(type) {
-	case bool:
-		c.EmailVerified = v
-	case string: // some providers send "true"
-		c.EmailVerified = v == "true"
+func claimsFrom(raw map[string]json.RawMessage) (*Claims, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
 	}
-	c.Name, _ = raw["name"].(string)
-	c.PreferredUsername, _ = raw["preferred_username"].(string)
-	return c
+	var pc profileClaims
+	if err := json.Unmarshal(b, &pc); err != nil {
+		return nil, fmt.Errorf("%w: profile claims: %v", ErrVerify, err)
+	}
+	return &Claims{Subject: pc.Sub, Email: pc.Email, EmailVerified: bool(pc.EmailVerified),
+		Name: pc.Name, PreferredUsername: pc.PreferredUsername, Raw: raw}, nil
 }
 
 // Values returns the strings a claim holds, for role checks: the items of
@@ -352,30 +413,44 @@ func claimsFrom(raw map[string]any) *Claims {
 func (c *Claims) Values(name string) []string {
 	v, ok := c.Raw[name]
 	if !ok {
-		var cur any = c.Raw
-		for _, part := range strings.Split(name, ".") {
-			m, isMap := cur.(map[string]any)
-			if !isMap {
+		level := c.Raw
+		parts := strings.Split(name, ".")
+		for i, part := range parts {
+			if v, ok = level[part]; !ok {
 				return nil
 			}
-			if cur, ok = m[part]; !ok {
-				return nil
+			if i < len(parts)-1 {
+				level = nil
+				if json.Unmarshal(v, &level) != nil {
+					return nil
+				}
 			}
 		}
-		v = cur
 	}
-	switch t := v.(type) {
-	case map[string]any:
-		out := make([]string, 0, len(t))
-		for k := range t {
+	var list []json.RawMessage
+	if json.Unmarshal(v, &list) == nil {
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			var s string
+			if json.Unmarshal(item, &s) == nil {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(v, &obj) == nil {
+		out := make([]string, 0, len(obj))
+		for k := range obj {
 			out = append(out, k)
 		}
 		return out
-	case string:
-		return strings.Fields(t)
-	default:
-		return stringList(v)
 	}
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return strings.Fields(s)
+	}
+	return nil
 }
 
 // HasValue reports whether the claim holds want.
@@ -416,33 +491,6 @@ func decodeSegment(seg string, out any) error {
 		return err
 	}
 	return json.Unmarshal(b, out)
-}
-
-func stringList(v any) []string {
-	switch t := v.(type) {
-	case string:
-		return []string{t}
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, x := range t {
-			if s, ok := x.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
-func numClaim(v any) (int64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return int64(t), true
-	case json.Number:
-		n, err := t.Int64()
-		return n, err == nil
-	}
-	return 0, false
 }
 
 func isLoopback(host string) bool {

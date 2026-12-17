@@ -197,7 +197,7 @@ func TestFullFlowRS256(t *testing.T) {
 	if err := p.Userinfo(context.Background(), tok.AccessToken, c); err != nil {
 		t.Fatal(err)
 	}
-	if c.PreferredUsername != "owen" || c.Email != "Owen@Example.org" {
+	if c.PreferredUsername != "owen" || c.Email != "Owen@Example.org" || !c.HasValue("urn:zitadel:iam:org:project:roles", "member") {
 		t.Fatalf("userinfo merge %+v", c)
 	}
 	f.userinfo = map[string]any{"sub": "someone-else"}
@@ -324,12 +324,129 @@ func TestDiscoveryChecks(t *testing.T) {
 }
 
 func TestValuesShapes(t *testing.T) {
-	c := &Claims{Raw: map[string]any{
-		"groups":       []any{"a", "b", 3},
-		"scope":        "x y",
-		"realm_access": map[string]any{"roles": []any{"admin"}},
+	c := &Claims{Raw: map[string]json.RawMessage{
+		"groups":       json.RawMessage(`["a", "b", 3]`),
+		"scope":        json.RawMessage(`"x y"`),
+		"realm_access": json.RawMessage(`{"roles": ["admin"]}`),
 	}}
 	if !c.HasValue("groups", "b") || !c.HasValue("scope", "y") || !c.HasValue("realm_access.roles", "admin") || c.HasValue("missing", "x") {
 		t.Fatal("claim shapes")
+	}
+}
+
+func TestEmailVerifiedAsString(t *testing.T) {
+	f := newFakeIdP(t)
+	p := discover(t, f, "")
+	for v, want := range map[any]bool{"true": true, "false": false, true: true, 1: false} {
+		c := f.baseClaims("n")
+		c["email_verified"] = v
+		got, err := p.Verify(context.Background(), f.sign(c), "n")
+		if err != nil || got.EmailVerified != want {
+			t.Errorf("email_verified %v: %v %v", v, got, err)
+		}
+	}
+}
+
+func TestAlgInfoAndDigest(t *testing.T) {
+	sizes := map[string]int{"RS256": 32, "RS384": 48, "RS512": 64, "PS256": 32, "PS384": 48, "PS512": 64, "ES256": 32, "ES384": 48, "ES512": 64}
+	for alg, n := range sizes {
+		h, _, err := algInfo(alg)
+		if err != nil || len(digest(h, []byte("x"))) != n {
+			t.Errorf("%s: %v", alg, err)
+		}
+	}
+	for _, bad := range []string{"none", "HS256", "", "rs256"} {
+		if _, _, err := algInfo(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestBasicAllowed(t *testing.T) {
+	for methods, want := range map[string]bool{
+		"": true, "client_secret_basic": true, "client_secret_post": false,
+		"client_secret_post client_secret_basic": true, "private_key_jwt": true,
+	} {
+		p := &Provider{meta: Metadata{TokenAuthMethods: strings.Fields(methods)}}
+		if p.basicAllowed() != want {
+			t.Errorf("%q: want %v", methods, want)
+		}
+	}
+}
+
+func TestPostAuthWhenBasicUnsupported(t *testing.T) {
+	f := newFakeIdP(t)
+	p := discover(t, f, "s")
+	p.meta.TokenAuthMethods = []string{"client_secret_post"}
+	f.claims = f.baseClaims("n")
+	if _, err := p.Exchange(context.Background(), "good-code", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if f.lastBasic[0] != "" || f.lastForm.Get("client_secret") != "s" {
+		t.Fatalf("post auth: basic=%v form=%v", f.lastBasic, f.lastForm)
+	}
+}
+
+func TestBadKeysAreSkipped(t *testing.T) {
+	small, _ := rsa.GenerateKey(rand.Reader, 1024)
+	b64 := base64.RawURLEncoding.EncodeToString
+	for name, k := range map[string]rawJWK{
+		"short RSA":   {Kty: "RSA", N: b64(small.N.Bytes()), E: b64([]byte{1, 0, 1})},
+		"bad base64":  {Kty: "RSA", N: "!!", E: "AQAB"},
+		"bad curve":   {Kty: "EC", Crv: "P-192", X: "AA", Y: "AA"},
+		"off curve":   {Kty: "EC", Crv: "P-256", X: b64([]byte{1}), Y: b64([]byte{2})},
+		"symmetric":   {Kty: "oct"},
+		"empty value": {Kty: "RSA", N: "", E: ""},
+	} {
+		if _, err := k.publicKey(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestMalformedTokens(t *testing.T) {
+	f := newFakeIdP(t)
+	p := discover(t, f, "")
+	good := strings.Split(f.sign(f.baseClaims("n")), ".")
+	for name, tok := range map[string]string{
+		"two parts":     good[0] + "." + good[1],
+		"bad header":    "!!." + good[1] + "." + good[2],
+		"bad signature": good[0] + "." + good[1] + ".!!",
+		"bad payload":   good[0] + ".!!." + good[2],
+	} {
+		if _, err := p.Verify(context.Background(), tok, "n"); !errors.Is(err, ErrVerify) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A token whose kid is absent uses the set's only key... but this set has
+	// two usable keys, so it is refused.
+	hdr, _ := json.Marshal(map[string]string{"alg": "RS256"})
+	if _, err := p.Verify(context.Background(), base64.RawURLEncoding.EncodeToString(hdr)+"."+good[1]+"."+good[2], "n"); err == nil {
+		t.Error("kid-less token matched one of several keys")
+	}
+	// An EC token claiming an RSA key is refused.
+	hdr, _ = json.Marshal(map[string]string{"alg": "ES256", "kid": f.kid})
+	if _, err := p.Verify(context.Background(), base64.RawURLEncoding.EncodeToString(hdr)+"."+good[1]+"."+good[2], "n"); err == nil {
+		t.Error("ES256 over an RSA key accepted")
+	}
+}
+
+func TestUnreachableEndpoints(t *testing.T) {
+	f := newFakeIdP(t)
+	p := discover(t, f, "")
+	tok := f.sign(f.baseClaims("n"))
+	f.srv.Close()
+	if _, err := p.Verify(context.Background(), tok, "n"); err == nil {
+		t.Error("verified without a JWKS")
+	}
+	if _, err := p.Exchange(context.Background(), "good-code", "v"); err == nil {
+		t.Error("exchanged without a token endpoint")
+	}
+	c := &Claims{Subject: "user-1", Raw: map[string]json.RawMessage{}}
+	if err := p.Userinfo(context.Background(), "at-1", c); err == nil {
+		t.Error("userinfo without an endpoint answered")
+	}
+	if err := p.Userinfo(context.Background(), "", c); err != nil {
+		t.Error("userinfo without an access token is a no-op")
 	}
 }
