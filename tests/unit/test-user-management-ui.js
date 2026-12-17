@@ -702,6 +702,75 @@ test('roles.js passes observerLogins from /api/config/client into MC_USER_MGMT',
   assert(/observerLogins: !!cfg\.userManagement\.observerLogins/.test(fs.readFileSync(path.join(ROOT, 'public/roles.js'), 'utf8')));
 });
 
+// ssoClientConfig comes from the real roles.js, not a copy.
+function loadSsoClientConfig() {
+  const src = fs.readFileSync(path.join(ROOT, 'public/roles.js'), 'utf8');
+  const m = src.match(/function ssoClientConfig\(o\) \{[\s\S]*?\n    \}/);
+  assert(m, 'ssoClientConfig not found in roles.js');
+  return vm.runInNewContext('(' + m[0] + ')');
+}
+
+test('roles.js passes userManagement.oidc into MC_USER_MGMT, cast to label + passwordLogin', () => {
+  assert(/oidc: ssoClientConfig\(cfg\.userManagement\.oidc\)/.test(fs.readFileSync(path.join(ROOT, 'public/roles.js'), 'utf8')));
+  const f = loadSsoClientConfig();
+  assert.strictEqual(f(undefined), null);
+  assert.strictEqual(f({ label: '' }), null);
+  assert.strictEqual(f({ label: 7 }), null);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(f({ label: 'Sign in with X', passwordLogin: true, extra: 1 }))), { label: 'Sign in with X', passwordLogin: true });
+  assert.strictEqual(f({ label: 'X' }).passwordLogin, true, 'absent passwordLogin keeps the password form');
+  assert.strictEqual(f({ label: 'X', passwordLogin: false }).passwordLogin, false);
+});
+
+function renderView(name, hash, umgmt) {
+  const env = loadAccount(hash, () => ({ ok: true, status: 200, data: {} }), { MC_USER_MGMT: umgmt });
+  let html = '';
+  env.t.views[name]({ set innerHTML(v) { html = v; }, get innerHTML() { return html; } });
+  return { env, html };
+}
+
+test('login view without oidc is the password form only', () => {
+  const { html } = renderView('login', '#/account/login', { enabled: true });
+  assert(html.indexOf('id="loginForm"') !== -1, html);
+  assert(html.indexOf('id="ssoLogin"') === -1, html);
+});
+
+test('login view offers the provider button above the password form', () => {
+  const { html } = renderView('login', '#/account/login', { enabled: true, oidc: { label: 'Sign in with <Club> ID', passwordLogin: true } });
+  const btn = html.indexOf('id="ssoLogin"'), form = html.indexOf('id="loginForm"');
+  assert(btn !== -1 && form !== -1 && btn < form, html);
+  assert(html.indexOf('href="/api/auth/oidc/login?return=%23%2Faccount"') !== -1, html);
+  assert(html.indexOf('&lt;Club&gt;') !== -1 && html.indexOf('<Club>') === -1, 'label not escaped');
+  assert(html.indexOf('account-sso-or') !== -1, 'divider missing');
+});
+
+test('login view with passwordLogin off shows only the provider button', () => {
+  const { html } = renderView('login', '#/account/login', { enabled: true, oidc: { label: 'Sign in with SSO', passwordLogin: false } });
+  assert(html.indexOf('id="ssoLogin"') !== -1, html);
+  assert(html.indexOf('id="loginForm"') === -1 && html.indexOf('#/account/register') === -1 && html.indexOf('account-sso-or') === -1, html);
+});
+
+test('login view turns the callback code in ?sso= into a message', () => {
+  const um = { enabled: true, oidc: { label: 'Sign in with SSO', passwordLogin: true } };
+  const cases = {
+    not_allowed: 'does not have access', expired: 'took too long', denied: 'cancelled',
+    no_account: 'no account here', email_unverified: 'not verified', unavailable: 'cannot be reached', whatever: 'Sign-in failed',
+  };
+  Object.keys(cases).forEach((code) => {
+    const { env } = renderView('login', '#/account/login?sso=' + code, um);
+    assert(env.els.accountMsg && env.els.accountMsg.textContent.indexOf(cases[code]) !== -1, code + ': ' + (env.els.accountMsg && env.els.accountMsg.textContent));
+  });
+  const { env } = renderView('login', '#/account/login', um);
+  assert(!env.els.accountMsg || env.els.accountMsg.textContent === '', 'message without a code');
+});
+
+test('register view with passwordLogin off points to the provider instead of the form', () => {
+  const { html } = renderView('register', '#/account/register', { enabled: true, oidc: { label: 'Sign in with Club ID', passwordLogin: false } });
+  assert(html.indexOf('id="registerForm"') === -1, html);
+  assert(html.indexOf('Club ID') !== -1 && html.indexOf('#/account/login') !== -1, html);
+  const on = renderView('register', '#/account/register', { enabled: true, oidc: { label: 'Sign in with Club ID', passwordLogin: true } });
+  assert(on.html.indexOf('id="registerForm"') !== -1, 'register form hidden while password login is on');
+})
+
 test('profile view lists companions; Unlink confirms, sends DELETE and reloads the list', async () => {
   const pk = 'cd'.repeat(32);
   let linked = [{ pubkey: pk, name: 'Car', linkedAt: '2026-10-01T10:00:00Z', lastSeenAt: null }];
