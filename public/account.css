@@ -137,3 +137,9 @@ a.account-btn { display: inline-flex; align-items: center; text-decoration: none
 .account-obs-login { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 8px; font-size: var(--fs-sm); }
 .account-obs-login dt { color: var(--text-muted); }
 .account-obs-login dd { margin: 0; overflow-wrap: anywhere; }
+
+/* "Sign in with ..." (userManagement.oidc) and its divider from the password form. */
+.account-sso { display: flex; margin: 4px 0 12px; }
+.account-sso .account-btn { flex: 1; justify-content: center; }
+.account-sso-or { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; color: var(--text-muted); font-size: 0.9em; }
+.account-sso-or::before, .account-sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }

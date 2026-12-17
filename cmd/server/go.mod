@@ -71,3 +71,7 @@ require (
 )
 
 replace github.com/meshcore-analyzer/mailer => ../../internal/mailer
+
+require github.com/meshcore-analyzer/oidc v0.0.0
+
+replace github.com/meshcore-analyzer/oidc => ../../internal/oidc

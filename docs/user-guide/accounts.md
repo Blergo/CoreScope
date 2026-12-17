@@ -753,6 +753,65 @@ under *My account, Observer MQTT login*, admins under *Admin, Observer logins*.
 Configuration, the EMQX setup and the migration steps: [Personal MQTT logins for
 observers](../observer-mqtt-logins.md).
 
+### Sign in with an OpenID Connect provider (optional)
+
+`userManagement.oidc` adds a **Sign in with ...** button to the login page, for sites whose
+members already have an account at an identity provider such as Zitadel, Keycloak,
+Authentik or Google. It is a second way into the same accounts: the provider proves the
+email address, CoreScope finds the account with that address (or creates it) and starts an
+ordinary session. Everything else about accounts stays as described above. Mail is still
+needed for notifications and password resets.
+
+At the provider, register a **web** application (authorization code flow, PKCE allowed)
+with the redirect URI `<publicBaseUrl>/api/auth/oidc/callback`, and grant it the `openid`,
+`email` and `profile` scopes. Then:
+
+```json
+"userManagement": {
+  "enabled": true,
+  "publicBaseUrl": "https://corescope.example.org",
+  "adminEmails": ["you@example.org"],
+  "mail": { "...": "..." },
+  "oidc": {
+    "enabled": true,
+    "issuer": "https://id.example.org",
+    "clientId": "123456789@corescope",
+    "label": "Sign in with Example ID",
+    "roleClaim": "urn:zitadel:iam:org:project:roles",
+    "requiredRole": "member",
+    "adminRole": "corescope-admin"
+  }
+}
+```
+
+Provide the client secret as `oidc.clientSecret` or, better, `CORESCOPE_OIDC_CLIENT_SECRET`.
+Leave it out for a public (PKCE-only) client.
+
+| Key | Meaning |
+|---|---|
+| `issuer` | The provider's issuer URL, https. Its `/.well-known/openid-configuration` is read on the first login, so CoreScope starts even while the provider is down. |
+| `clientId`, `clientSecret` | The application's credentials. The secret is sent with HTTP Basic, or in the form when the provider only supports that. |
+| `label` | Button text, up to 40 characters. Default "Sign in with SSO". |
+| `scopes` | Default `openid`, `email`, `profile`. Add the scope your provider needs to release roles, for example `urn:zitadel:iam:org:project:id:zitadel:aud`. |
+| `roleClaim` | The claim `requiredRole` and `adminRole` are looked up in. An array, an object keyed by role (Zitadel), or a space-separated string; a dotted path reaches into objects (`realm_access.roles` for Keycloak). Default `roles`. Claims missing from the ID token are read from the userinfo endpoint. |
+| `requiredRole` | Only people with this role may sign in. Empty: anyone the provider signs in. |
+| `adminRole` | People with this role become admins, and lose admin when the role is withdrawn (never the last active admin). Empty: admins come from `adminEmails` and the admin area only. `adminEmails` always wins. |
+| `autoCreate` | Create an account on the first sign-in of an unknown address. Default `true`. With `false`, only addresses that already have an account here get in. |
+| `passwordLogin` | `false` hides the password form, registration and "Forgot password" and refuses them. Addresses in `adminEmails` can still log in and reset their password, so an admin is not locked out while the provider is down. Default `true`. Note that CoreDrive RX and other apps log in with a password. |
+| `allowUnverifiedEmail` | Accept an address the provider does not mark `email_verified`. Default `false`: an unverified address could take over the account of the person who owns it. |
+
+How accounts are matched: by email address only. An existing account with the same address
+is used as is. A pending (unactivated) registration is activated, and its password is replaced
+by a random one, since anyone could have registered that address. A disabled account stays
+disabled. New accounts take the provider's `name` (or `preferred_username`) as display name and
+get a random password; the user can set a real one with "Forgot password" if password login is on.
+
+**Zitadel:** create the application in the project that holds your roles, type *Web*,
+authentication *Code* (or *PKCE*), redirect URI as above. Under *Token settings* turn on
+*User roles inside ID Token* and *User Info inside ID Token*, or leave them off and let
+CoreScope read the userinfo endpoint. In the project, tick *Assert roles on authentication*.
+Set `roleClaim` to `urn:zitadel:iam:org:project:roles`.
+
 ### Backups
 
 `users.db` holds password hashes and addresses. The server keeps its own snapshots of

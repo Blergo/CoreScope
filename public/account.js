@@ -41,6 +41,27 @@
   function submitBtn(label, secondary) {
     return '<button type="submit" class="account-btn ' + (secondary ? 'account-btn-secondary' : 'account-btn-primary') + '">' + escapeHtml(label) + '</button>';
   }
+  // userManagement.oidc as /api/config/client advertises it, or null.
+  function ssoConfig() {
+    var um = window.MC_USER_MGMT;
+    return um && um.oidc && um.oidc.label ? um.oidc : null;
+  }
+  // The codes /api/auth/oidc/callback sends back in #/account/login?sso=.
+  function ssoErrorText(code) {
+    switch (code) {
+      case null: case '': return '';
+      case 'denied': return 'Sign-in was cancelled.';
+      case 'expired': return 'That sign-in took too long or was already used. Try again.';
+      case 'not_allowed': return 'Your account at the identity provider does not have access to this site.';
+      case 'no_account': return 'There is no account here for that address. Ask an administrator to create one.';
+      case 'disabled': return 'This account is disabled.';
+      case 'no_email': return 'The identity provider did not share an email address.';
+      case 'email_unverified': return 'Your email address is not verified at the identity provider.';
+      case 'unavailable': return 'The identity provider cannot be reached right now. Try again shortly.';
+      case 'busy': return 'Too many sign-in attempts. Wait a minute and try again.';
+      default: return 'Sign-in failed. Try again.';
+    }
+  }
   function msgBox(id) { return '<p class="account-msg" id="' + (id || 'accountMsg') + '" role="status" aria-live="polite"></p>'; }
   function onSubmit(formId, fn, msgId) {
     var f = document.getElementById(formId);
@@ -404,12 +425,21 @@
 
   var views = {
     login: function (app) {
-      app.innerHTML = shell('Log in',
-        '<form id="loginForm" class="account-form" novalidate>' +
+      var sso = ssoConfig();
+      var pwOn = !sso || sso.passwordLogin;
+      var ssoBlock = sso ? '<div class="account-sso"><a class="account-btn account-btn-primary" id="ssoLogin" href="' +
+        escapeHtml(CSApi.url('/api/auth/oidc/login') + '?return=' + encodeURIComponent('#/account')) + '">' +
+        escapeHtml(sso.label) + '</a></div>' : '';
+      var pwForm = '<form id="loginForm" class="account-form" novalidate>' +
         field('loginEmail', 'Email', 'email', 'username') +
         field('loginPassword', 'Password', 'password', 'current-password') +
-        submitBtn('Log in') + msgBox() + '</form>' +
-        '<p class="account-links"><a href="#/account/forgot">Forgot password?</a> · <a href="#/account/register">Create an account</a></p>');
+        submitBtn('Log in', !!sso) + (sso ? '' : msgBox()) + '</form>' +
+        '<p class="account-links"><a href="#/account/forgot">Forgot password?</a> · <a href="#/account/register">Create an account</a></p>';
+      app.innerHTML = shell('Log in', ssoBlock + (sso ? msgBox() : '') +
+        (sso && pwOn ? '<p class="account-sso-or"><span>or with a password</span></p>' : '') +
+        (pwOn ? pwForm : ''));
+      var ssoErr = ssoErrorText(query().get('sso'));
+      if (ssoErr) CSAuth.say('accountMsg', ssoErr, false);
       var pushover = window.CSNotify && window.CSNotify.pushoverOutcome();
       if (pushover) CSAuth.say('accountMsg', pushover[0], pushover[1]);
       onSubmit('loginForm', function () {
@@ -422,6 +452,12 @@
     },
 
     register: function (app) {
+      var sso = ssoConfig();
+      if (sso && !sso.passwordLogin) {
+        app.innerHTML = shell('Create an account', '<p class="account-hint">Accounts here are created by signing in with ' +
+          escapeHtml(sso.label.replace(/^Sign in with /i, '')) + '.</p><p class="account-links"><a href="#/account/login">Go to log in</a></p>');
+        return;
+      }
       app.innerHTML = shell('Create an account',
         '<form id="registerForm" class="account-form" novalidate>' +
         field('regEmail', 'Email', 'email', 'email') +

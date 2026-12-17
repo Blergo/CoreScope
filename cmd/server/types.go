@@ -1196,6 +1196,15 @@ type ClientUserManagement struct {
 	CompanionLinking bool `json:"companionLinking,omitempty"`
 	ObserverLogins   bool `json:"observerLogins,omitempty"`
 	RepeaterTokens   bool `json:"repeaterTokens,omitempty"`
+	// OIDC is present when "Sign in with ..." is offered.
+	OIDC *ClientOIDC `json:"oidc,omitempty"`
+}
+
+// ClientOIDC is userManagement.oidc as the login page needs it.
+type ClientOIDC struct {
+	Label string `json:"label"`
+	// PasswordLogin false: the page offers only the provider button.
+	PasswordLogin bool `json:"passwordLogin"`
 }
 
 // CustomizerClientConfig is the operator-side customizer-modal knobs that
