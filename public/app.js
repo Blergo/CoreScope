@@ -1487,6 +1487,10 @@ async function resolveShortNodeSubroute(sub, hash) {
 function navigate() {
   closeNav();
 
+  // userManagement.requireLogin: a logged-out visitor sees only the account
+  // pages (auth.js gate; a no-op on sites without the wall).
+  if (window.CSAuth && CSAuth.gate && CSAuth.gate(navigate)) return;
+
   // Backward-compat redirect: #/traces/<hash> → #/tools/trace/<hash> (issue #944).
   // Uses replaceState (not location.hash =) so this redirect doesn't add its
   // own history entry, otherwise the back button gets stuck bouncing off it.

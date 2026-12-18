@@ -446,7 +446,8 @@
         return CSAuth.request('POST', '/api/auth/login', { email: val('loginEmail'), password: val('loginPassword') }).then(function (r) {
           if (!r.ok) { CSAuth.say('accountMsg', CSAuth.errText(r), false); return; }
           CSAuth.setUser(r.data);
-          location.hash = '#/account';
+          var next = query().get('next');
+          location.hash = next ? CSAuth.safeNext(next) : '#/account';
         });
       });
     },

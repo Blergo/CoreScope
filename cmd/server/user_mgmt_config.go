@@ -35,6 +35,11 @@ type UserManagementConfig struct {
 	// OIDC adds "Sign in with ..." through an OpenID Connect provider
 	// (auth_oidc.go). Absent or not enabled: password accounts only.
 	OIDC *OIDCConfig `json:"oidc,omitempty"`
+	// RequireLogin puts the whole site behind the login page (login_wall.go):
+	// without a session, device token or API key only the page shell, the
+	// login flow and a few public endpoints answer. Default false: the
+	// dashboard stays public.
+	RequireLogin bool `json:"requireLogin,omitempty"`
 }
 
 // Repeater claim approval policies (userManagement.repeaterClaimApproval).
@@ -405,6 +410,7 @@ type userMgmtSettings struct {
 	observerLogins      observerLoginSettings
 	claimApproval       string // claimApprovalOpen, claimApprovalClaimers or claimApprovalAdmin
 	oidc                oidcSettings
+	requireLogin        bool
 }
 
 const defaultSessionDays = 30
@@ -529,6 +535,7 @@ func resolveUserManagement(u *UserManagementConfig, measurementDBPath string, ge
 	if set.observerLogins, err = resolveObserverLogins(u.ObserverLogins, getenv); err != nil {
 		return nil, err
 	}
+	set.requireLogin = u.RequireLogin
 	if set.claimApproval, err = resolveClaimApproval(u.RepeaterClaimApproval); err != nil {
 		return nil, err
 	}

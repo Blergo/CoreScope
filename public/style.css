@@ -6399,3 +6399,8 @@ body.embed #app.app-fixed {
 @media (min-width: 641px) {
   .live-page .leaflet-bottom.leaflet-left { left: 384px; }
 }
+
+/* userManagement.requireLogin while logged out: only the brand and the login
+   button stay in the top bar (auth.js markWall). */
+html.cs-walled .nav-links,
+html.cs-walled .nav-right > :not(#accountWrap) { display: none; }

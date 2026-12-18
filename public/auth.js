@@ -46,7 +46,57 @@
     state.user = u || null;
     window.CS_USER = state.user;
     renderControl();
+    markWall();
     window.dispatchEvent(new CustomEvent('cs-auth-changed', { detail: state.user }));
+    // Logged out (or the session expired) behind the wall: to the login page.
+    if (!state.user && settled && wallUp() && !openRoute(location.hash)) {
+      location.hash = loginHash(location.hash);
+    }
+  }
+
+  // userManagement.requireLogin (cmd/server/login_wall.go). The server marks
+  // index.html with data-login-wall, so this is known before any request
+  // and sites without the wall never wait for it.
+  function wallUp() {
+    var de = document.documentElement;
+    return !!(de && de.getAttribute && de.getAttribute('data-login-wall') === '1');
+  }
+  // The pages a logged-out visitor may open behind the wall: the account
+  // pages (login, register, activation, password reset).
+  function openRoute(hash) {
+    return /^#?\/?account(\/|\?|$)/.test(hash || '');
+  }
+  // safeNext: an in-app route to return to after logging in. Anything else
+  // (another site, an account page) falls back to the home page.
+  function safeNext(v) {
+    return (typeof v === 'string' && v.length <= 200 && /^#\/[^\s\\]*$/.test(v) && !openRoute(v)) ? v : '#/home';
+  }
+  function loginHash(from) {
+    return '#/account/login?next=' + encodeURIComponent(safeNext(from));
+  }
+  // cs-walled on <html> hides the navigation while logged out behind the wall.
+  function markWall() {
+    var de = document.documentElement;
+    if (de && de.classList) de.classList.toggle('cs-walled', wallUp() && !state.user);
+  }
+  var settled = false;
+  var held = false;
+  // gate runs first in every route change (app.js navigate). It returns true
+  // when it has taken the route: holding it until the session is known, or
+  // sending a logged-out visitor to the login page.
+  function gate(renav) {
+    if (!wallUp() || openRoute(location.hash)) return false;
+    if (!settled) {
+      if (!held) {
+        held = true;
+        state.ready.then(function () { held = false; renav(); });
+      }
+      return true;
+    }
+    if (state.user) return false;
+    history.replaceState(null, '', loginHash(location.hash));
+    renav();
+    return true;
   }
 
   // say shows text in the message box id (account pages, settings sync).
@@ -199,7 +249,12 @@
     // Header layout changes even if the session request stalls or fails.
     window.dispatchEvent(new CustomEvent('cs-auth-control-added'));
     return refreshMe();
-  }).catch(function () { return null; });
+  }).catch(function () { return null; }).then(function (u) {
+    settled = true;
+    markWall();
+    return u;
+  });
+  markWall();
 
   window.CSAuth = {
     request: request,
@@ -214,6 +269,8 @@
     isEnabled: function () { return state.enabled; },
     user: function () { return state.user; },
     isAdmin: function () { return !!(state.user && state.user.role === 'admin'); },
+    gate: gate,
+    safeNext: safeNext,
     adminHeaders: function () {
       return (state.user && state.user.role === 'admin') ? { 'X-CS-CSRF': state.user.csrfToken } : {};
     },
