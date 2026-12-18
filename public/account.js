@@ -46,6 +46,12 @@
     var um = window.MC_USER_MGMT;
     return um && um.oidc && um.oidc.label ? um.oidc : null;
   }
+  // Where the provider sign-in lands: the login wall's ?next= when there is
+  // one (CSAuth.safeNext keeps it in-app), else the account page.
+  function ssoReturn() {
+    var next = query().get('next');
+    return next && CSAuth.safeNext ? CSAuth.safeNext(next) : '#/account';
+  }
   // The codes /api/auth/oidc/callback sends back in #/account/login?sso=.
   function ssoErrorText(code) {
     switch (code) {
@@ -428,7 +434,7 @@
       var sso = ssoConfig();
       var pwOn = !sso || sso.passwordLogin;
       var ssoBlock = sso ? '<div class="account-sso"><a class="account-btn account-btn-primary" id="ssoLogin" href="' +
-        escapeHtml(CSApi.url('/api/auth/oidc/login') + '?return=' + encodeURIComponent('#/account')) + '">' +
+        escapeHtml(CSApi.url('/api/auth/oidc/login') + '?return=' + encodeURIComponent(ssoReturn())) + '">' +
         escapeHtml(sso.label) + '</a></div>' : '';
       var pwForm = '<form id="loginForm" class="account-form" novalidate>' +
         field('loginEmail', 'Email', 'email', 'username') +

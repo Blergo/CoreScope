@@ -833,6 +833,18 @@ test('login view offers the provider button above the password form', () => {
   assert(html.indexOf('account-sso-or') !== -1, 'divider missing');
 });
 
+test('provider button carries the login wall\'s next through safeNext', () => {
+  const um = { enabled: true, oidc: { label: 'Sign in with SSO', passwordLogin: true } };
+  const real = makeEnv(() => null, { wall: true }).win.CSAuth.safeNext;
+  for (const [next, want] of [['#/map?layer=topo', '#/map?layer=topo'], ['https://evil.example', '#/home']]) {
+    const env = loadAccount('#/account/login?next=' + encodeURIComponent(next), () => ({ ok: true, status: 200, data: {} }), { MC_USER_MGMT: um });
+    env.CSAuth.safeNext = real;
+    let html = '';
+    env.t.views.login({ set innerHTML(v) { html = v; }, get innerHTML() { return html; } });
+    assert(html.indexOf('return=' + encodeURIComponent(want).replace(/&/g, '&amp;') + '"') !== -1, next + ': ' + html);
+  }
+});
+
 test('login view with passwordLogin off shows only the provider button', () => {
   const { html } = renderView('login', '#/account/login', { enabled: true, oidc: { label: 'Sign in with SSO', passwordLogin: false } });
   assert(html.indexOf('id="ssoLogin"') !== -1, html);
