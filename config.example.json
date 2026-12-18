@@ -563,6 +563,19 @@
       "broker": { "host": "mqtt.example.org", "port": 8883, "transport": "tcp", "tls": true },
       "sharedUsernames": [],
       "_comment_sharedUsernames": "Optional (docs/observer-mqtt-logins.md, Locking the shared login out of migrated observers). The broker's own shared login names, e.g. [\"meshcore_shared\"]. The authz hook denies them a publish under an observer whose owner's personal login has published as it (confirmed); every other request from them stays ignore. A name starting with obs_ is refused at startup."
+    },
+    "oidc": {
+      "_comment": "OPT-IN \"Sign in with ...\" through an OpenID Connect provider (Zitadel, Keycloak, Authentik, ...). Register a web app with redirect URI <publicBaseUrl>/api/auth/oidc/callback. clientSecret: or CORESCOPE_OIDC_CLIENT_SECRET; leave out for a PKCE-only client. roleClaim: where requiredRole/adminRole are looked up (array, object keyed by role, or space-separated string; dotted path allowed); Zitadel: urn:zitadel:iam:org:project:roles. requiredRole empty = anyone the provider signs in. adminRole grants and withdraws admin (adminEmails always wins). autoCreate (default true) creates accounts on first sign-in. passwordLogin false hides password login, registration and reset (adminEmails keep them). Accounts are matched by email; unverified addresses are refused unless allowUnverifiedEmail. See docs/user-guide/accounts.md.",
+      "enabled": false,
+      "issuer": "https://id.example.org",
+      "clientId": "",
+      "clientSecret": "",
+      "label": "Sign in with SSO",
+      "roleClaim": "roles",
+      "requiredRole": "",
+      "adminRole": "",
+      "autoCreate": true,
+      "passwordLogin": true
     }
   },
   "_comment_userManagement": "Optional accounts (off by default; see docs/user-guide/accounts.md). When enabled: visitors can register with email + password and activate through a mailed link; addresses in adminEmails become admins; admins manage users at #/admin/users and can use the operator endpoints without the apiKey. The dashboard stays public. dbPath defaults to users.db next to the analyzer database: a separate file, the server never writes measurement data. publicBaseUrl is required and is used for every link in every mail. Mail goes through Brevo's transactional API (a free account is enough); brevoApiKey and webhookSecret may instead come from CORESCOPE_BREVO_API_KEY and CORESCOPE_BREVO_WEBHOOK_SECRET. Set webhookSecret (16+ chars) and point a Brevo transactional webhook at <publicBaseUrl>/api/mail/brevo/webhook with bearer auth to see delivery status per user. Alternatively set mail.provider to \"postal\" to send through your own Postal server: postalBaseUrl (https) and postalApiKey (or CORESCOPE_POSTAL_API_KEY) are then required, and the webhook is https://postal:<webhookSecret>@<host>/api/mail/postal/webhook (secret: letters, digits, . _ - only; or CORESCOPE_POSTAL_WEBHOOK_SECRET). trustedProxies (CIDRs) lets login rate limits use X-Forwarded-For behind a reverse proxy. Or set mail.provider to \"smtp\" to send through any SMTP server: smtpHost is required, smtpPort defaults to 587 (starttls), 465 (tls) or 25 (none; localhost only), smtpTls is starttls (default), tls or none, smtpUser and smtpPassword (or CORESCOPE_SMTP_PASSWORD) are set together or not at all; certificates are always verified and webhookSecret is not allowed. SMTP has no delivery status. Admin, Overview has a Send test mail button for every provider. Startup fails if enabled with an incomplete mail setup.",

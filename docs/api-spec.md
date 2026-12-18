@@ -119,6 +119,8 @@ These routes are registered only when `userManagement.enabled` is true. When it 
 | `POST /api/auth/register` | origin | `{email, displayName, password}` -> `{ok, message}`, identical for known addresses. Registering a pending address again replaces its password and name and mails a new link |
 | `POST /api/auth/activate` | origin | `{token, password}` -> me + session cookie. `410` expired, used or already activated; `401` "wrong password for this account" (the link stays usable); `409` "account changed, try again" when the account changed between the password check and the activation (for example a re-register) |
 | `POST /api/auth/login` | origin | `{email, password}` -> me + cookie. `401` "incorrect email or password" for every failure, including pending and disabled accounts |
+| `GET /api/auth/oidc/login?return=#/route` | none | Only with `userManagement.oidc.enabled`. A browser navigation: `302` to the provider, with a short-lived `cs_oidc_state` cookie. `return` must be an in-app `#/` route (default `#/account`) |
+| `GET /api/auth/oidc/callback?code=&state=` | none | The provider's redirect target. On success sets the session cookie and `303`s to `publicBaseUrl/<return>`; on failure `303`s to `#/account/login?sso=<code>` with `code` one of `denied`, `expired`, `not_allowed`, `no_account`, `disabled`, `no_email`, `email_unverified`, `unavailable`, `busy`, `error` |
 | `POST /api/auth/logout` | origin | -> `{ok}` |
 | `GET /api/auth/me` | session | -> `{id, email, displayName, role, csrfToken}`. `401` when not logged in |
 | `POST /api/auth/forgot` | origin | `{email}` -> `{ok, message}` |

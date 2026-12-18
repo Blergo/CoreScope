@@ -29,6 +29,12 @@ type authService struct {
 	repeater    *rateLimiter // repeater edit, claim and unclaim, per user
 	mailTest    *rateLimiter // admin test mail, per admin
 	pushover    *rateLimiter // Pushover key checks and test messages, per user
+	oidcLimit   *rateLimiter // OIDC login and callback, per IP
+	oidcGlobal  *rateLimiter // OIDC login and callback when the client IP is unknown
+
+	// oidc runs "Sign in with ..." (auth_oidc.go); nil unless
+	// userManagement.oidc.enabled.
+	oidc *oidcLogin
 
 	// pushoverSubs holds the one-time tokens of "Connect Pushover" round
 	// trips in progress (notify_pushover_handlers.go).
@@ -76,10 +82,15 @@ func newAuthService(set *userMgmtSettings, st *users.Store, m mailer.Mailer) *au
 		repeater:    newRateLimiter(120, time.Hour),
 		mailTest:    newRateLimiter(3, 10*time.Minute),
 		pushover:    newRateLimiter(10, time.Hour),
+		oidcLimit:   newRateLimiter(30, 5*time.Minute),
+		oidcGlobal:  newRateLimiter(300, time.Minute),
 		stop:        make(chan struct{}),
 		now:         time.Now,
 	}
 	a.refreshApproved()
+	if set.oidc.enabled {
+		a.oidc = newOIDCLogin(set.oidc)
+	}
 	if set.observerLogins.enabled {
 		// No error return here: a failed load leaves obsIdx nil, the hook
 		// routes answer 503 and the broker falls back to its own users.
@@ -202,6 +213,10 @@ func (s *Server) checkSMTPAtStartup(m *mailer.SMTP) {
 func (a *authService) logStartup() {
 	log.Printf("[users] user management enabled: db=%s, %d config admin(s), webhook=%v",
 		absForLog(a.set.dbPath), len(a.set.adminEmails), a.set.webhookSecret != "")
+	if o := a.set.oidc; o.enabled {
+		log.Printf("[users] oidc login enabled: issuer=%s client=%s requiredRole=%q adminRole=%q autoCreate=%v passwordLogin=%v",
+			o.issuer, o.clientID, o.requiredRole, o.adminRole, o.autoCreate, !o.noPasswordLogin)
+	}
 	admins, err := a.st.List(users.ListFilter{Role: users.RoleAdmin})
 	if err != nil {
 		log.Printf("[users] list admins: %v", err)

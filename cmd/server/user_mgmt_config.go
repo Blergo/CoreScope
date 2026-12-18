@@ -32,6 +32,9 @@ type UserManagementConfig struct {
 	// already has claimers: "open" (default, nobody: the claim lands at
 	// once), "claimers" (its claimers or an admin) or "admin" (an admin).
 	RepeaterClaimApproval string `json:"repeaterClaimApproval,omitempty"`
+	// OIDC adds "Sign in with ..." through an OpenID Connect provider
+	// (auth_oidc.go). Absent or not enabled: password accounts only.
+	OIDC *OIDCConfig `json:"oidc,omitempty"`
 }
 
 // Repeater claim approval policies (userManagement.repeaterClaimApproval).
@@ -401,6 +404,7 @@ type userMgmtSettings struct {
 	backup              backupSettings
 	observerLogins      observerLoginSettings
 	claimApproval       string // claimApprovalOpen, claimApprovalClaimers or claimApprovalAdmin
+	oidc                oidcSettings
 }
 
 const defaultSessionDays = 30
@@ -526,6 +530,9 @@ func resolveUserManagement(u *UserManagementConfig, measurementDBPath string, ge
 		return nil, err
 	}
 	if set.claimApproval, err = resolveClaimApproval(u.RepeaterClaimApproval); err != nil {
+		return nil, err
+	}
+	if set.oidc, err = resolveOIDC(u.OIDC, set.baseURL, getenv); err != nil {
 		return nil, err
 	}
 	return set, nil

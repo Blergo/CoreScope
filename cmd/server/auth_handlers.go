@@ -25,6 +25,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if a.passwordLoginOff(w, "") {
+		return
+	}
 	email, err := users.NormalizeEmail(req.Email)
 	if writeValidation(w, err) {
 		return
@@ -226,6 +229,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if a.passwordLoginOff(w, req.Email) {
+		return
+	}
 	u := a.verifyLogin(w, r, req.Email, req.Password)
 	if u == nil {
 		return
@@ -339,6 +345,9 @@ func (s *Server) handleForgot(w http.ResponseWriter, r *http.Request) {
 	a := s.auth
 	var req emailRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if a.passwordLoginOff(w, req.Email) {
 		return
 	}
 	email, err := users.NormalizeEmail(req.Email)

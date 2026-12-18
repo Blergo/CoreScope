@@ -24,6 +24,12 @@ func (s *Server) registerAuthRoutes(r *mux.Router) {
 	r.HandleFunc("/api/auth/register", s.requireOrigin(s.handleRegister)).Methods("POST")
 	r.HandleFunc("/api/auth/activate", s.requireOrigin(s.handleActivate)).Methods("POST")
 	r.HandleFunc("/api/auth/login", s.requireOrigin(s.handleLogin)).Methods("POST")
+	if s.auth.oidc != nil {
+		// Browser navigations, not API calls: no origin check (the provider
+		// redirects here), state + cookie + PKCE protect the round trip.
+		r.HandleFunc("/api/auth/oidc/login", s.handleOIDCLogin).Methods("GET")
+		r.HandleFunc("/api/auth/oidc/callback", s.handleOIDCCallback).Methods("GET")
+	}
 	r.HandleFunc("/api/auth/device-token", s.handleDeviceToken).Methods("POST")
 	r.HandleFunc("/api/auth/logout", s.handleLogout).Methods("POST") // origin check inside (cookie path only)
 	r.HandleFunc("/api/auth/me", s.withUser(s.handleMe)).Methods("GET")
