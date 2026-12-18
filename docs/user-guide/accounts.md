@@ -781,6 +781,12 @@ keeps working; its scopes still apply on the routes that check them) and the ope
 Registration stays open: anyone who can receive mail at an address can make an account
 and get in. Disable unwanted accounts in the admin area.
 
+While the wall is up, the few `/api/` answers that normally allow shared caching (ducting,
+radio settings, known channels, elevation) are marked `private` instead of `public`, so a
+CDN or proxy never hands a member's answer to a visitor who is not logged in. Browsers still
+cache them for their own user. Behind a CDN, keep the `/api/*` bypass rule anyway
+([Behind a CDN](../deployment.md#behind-a-cdn-cloudflare-fastly)).
+
 ### Backups
 
 `users.db` holds password hashes and addresses. The server keeps its own snapshots of

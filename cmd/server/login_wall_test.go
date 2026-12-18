@@ -184,3 +184,53 @@ func TestLoginWallMarksIndexOnly(t *testing.T) {
 		t.Errorf("marked with the wall off: %s", body)
 	}
 }
+
+func TestLoginWallMakesSharedCachingPrivate(t *testing.T) {
+	f := newAuthFixture(t, "admin@example.org")
+	f.srv.auth.set.requireLogin = true
+	r := mux.NewRouter()
+	r.Use(f.srv.loginWallMiddleware)
+	f.srv.registerAuthRoutes(r)
+	r.HandleFunc("/api/ducting", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		_, _ = w.Write([]byte("{}"))
+	})
+	r.HandleFunc("/api/nodes", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+	})
+	r.PathPrefix("/").HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+	})
+	f.router = r
+	c := f.registerAndActivate(t, "member@example.org", "Member", "correct-horse-1")
+	if got := f.do("GET", "/api/ducting", nil, as(c)).Header().Get("Cache-Control"); got != "private, max-age=300" {
+		t.Errorf("ducting: %q", got)
+	}
+	if got := f.do("GET", "/api/nodes", nil, as(c)).Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("no-store changed: %q", got)
+	}
+	// Static files stay as they are.
+	if got := f.do("GET", "/app.js", nil).Header().Get("Cache-Control"); got != "public, max-age=60" {
+		t.Errorf("static: %q", got)
+	}
+	// Wall off: untouched.
+	f.srv.auth.set.requireLogin = false
+	if got := f.do("GET", "/api/ducting", nil).Header().Get("Cache-Control"); got != "public, max-age=300" {
+		t.Errorf("wall off: %q", got)
+	}
+}
+
+func TestPrivateCacheControl(t *testing.T) {
+	for in, want := range map[string]string{
+		"public, max-age=300":  "private, max-age=300",
+		"max-age=30, PUBLIC":   "max-age=30, private",
+		"no-store":             "no-store",
+		"public":               "private",
+		"no-cache, public-ish": "no-cache, public-ish",
+	} {
+		if got := privateCacheControl(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
