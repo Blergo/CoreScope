@@ -215,7 +215,7 @@ func (a *authService) logStartup() {
 		absForLog(a.set.dbPath), len(a.set.adminEmails), a.set.webhookSecret != "")
 	if o := a.set.oidc; o.enabled {
 		log.Printf("[users] oidc login enabled: issuer=%s client=%s requiredRole=%q adminRole=%q autoCreate=%v passwordLogin=%v",
-			o.issuer, o.clientID, o.requiredRole, o.adminRole, o.autoCreate, o.passwordLogin)
+			o.issuer, o.clientID, o.requiredRole, o.adminRole, o.autoCreate, !o.noPasswordLogin)
 	}
 	admins, err := a.st.List(users.ListFilter{Role: users.RoleAdmin})
 	if err != nil {

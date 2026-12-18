@@ -275,7 +275,7 @@ func TestResolveOIDC(t *testing.T) {
 	}
 	s, err := resolveOIDC(&OIDCConfig{Enabled: true, Issuer: "https://id.example.org/", ClientID: "c", ClientSecret: "cfg"}, base, env)
 	if err != nil || s.clientSecret != "from-env" || s.issuer != "https://id.example.org" || s.label != defaultOIDCLabel ||
-		s.redirectURL != testBase+"/api/auth/oidc/callback" || !s.autoCreate || !s.passwordLogin || s.roleClaim != "roles" {
+		s.redirectURL != testBase+"/api/auth/oidc/callback" || !s.autoCreate || s.noPasswordLogin || s.roleClaim != "roles" {
 		t.Fatalf("%+v %v", s, err)
 	}
 	for _, bad := range []*OIDCConfig{
@@ -287,7 +287,17 @@ func TestResolveOIDC(t *testing.T) {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if s, _ := resolveOIDC(nil, base, env); s.enabled || !s.passwordLogin {
+	if s, _ := resolveOIDC(nil, base, env); s.enabled || s.noPasswordLogin {
 		t.Fatal("absent block")
+	}
+}
+
+// Settings built without resolveOIDC (most tests, and any future caller)
+// must keep password login on: the zero value means "no oidc block".
+func TestOIDCZeroSettingsKeepPasswordLogin(t *testing.T) {
+	a := &authService{set: &userMgmtSettings{}}
+	w := httptest.NewRecorder()
+	if a.passwordLoginOff(w, "someone@example.org") || w.Code != http.StatusOK {
+		t.Fatalf("zero settings refused password login: %d %s", w.Code, w.Body)
 	}
 }

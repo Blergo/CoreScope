@@ -648,7 +648,7 @@ func (s *Server) clientUserManagement() *ClientUserManagement {
 	}
 	cu := &ClientUserManagement{Enabled: true, ChannelProposals: s.auth.set.proposals.enabled, Notifications: s.auth.notify != nil, CompanionLinking: true, ObserverLogins: s.auth.set.observerLogins.enabled, RepeaterTokens: true}
 	if s.auth.oidc != nil {
-		cu.OIDC = &ClientOIDC{Label: s.auth.set.oidc.label, PasswordLogin: s.auth.set.oidc.passwordLogin}
+		cu.OIDC = &ClientOIDC{Label: s.auth.set.oidc.label, PasswordLogin: !s.auth.set.oidc.noPasswordLogin}
 	}
 	return cu
 }

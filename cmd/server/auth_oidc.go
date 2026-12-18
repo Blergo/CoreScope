@@ -51,17 +51,20 @@ type OIDCConfig struct {
 
 // oidcSettings is the resolved form; the zero value means off.
 type oidcSettings struct {
-	enabled         bool
-	issuer          string
-	clientID        string
-	clientSecret    string // never log it
-	label           string
-	scopes          []string
-	roleClaim       string
-	requiredRole    string
-	adminRole       string
-	autoCreate      bool
-	passwordLogin   bool
+	enabled      bool
+	issuer       string
+	clientID     string
+	clientSecret string // never log it
+	label        string
+	scopes       []string
+	roleClaim    string
+	requiredRole string
+	adminRole    string
+	autoCreate   bool
+	// noPasswordLogin is passwordLogin: false. Stored inverted so the zero
+	// value (no oidc block, or settings built without resolveOIDC) keeps
+	// password login on.
+	noPasswordLogin bool
 	allowUnverified bool
 	redirectURL     string
 }
@@ -77,7 +80,7 @@ const (
 
 func resolveOIDC(c *OIDCConfig, base *url.URL, getenv func(string) string) (oidcSettings, error) {
 	if c == nil || !c.Enabled {
-		return oidcSettings{passwordLogin: true}, nil
+		return oidcSettings{}, nil
 	}
 	s := oidcSettings{
 		enabled:         true,
@@ -89,7 +92,7 @@ func resolveOIDC(c *OIDCConfig, base *url.URL, getenv func(string) string) (oidc
 		requiredRole:    strings.TrimSpace(c.RequiredRole),
 		adminRole:       strings.TrimSpace(c.AdminRole),
 		autoCreate:      c.AutoCreate == nil || *c.AutoCreate,
-		passwordLogin:   c.PasswordLogin == nil || *c.PasswordLogin,
+		noPasswordLogin: c.PasswordLogin != nil && !*c.PasswordLogin,
 		allowUnverified: c.AllowUnverifiedEmail,
 	}
 	iu, err := url.Parse(s.issuer)
@@ -485,7 +488,7 @@ func unusablePasswordHash() (string, error) {
 // passwordLoginOff answers 403 when userManagement.oidc.passwordLogin is
 // false. email, when given, lets adminEmails through.
 func (a *authService) passwordLoginOff(w http.ResponseWriter, email string) bool {
-	if a.set.oidc.passwordLogin {
+	if !a.set.oidc.noPasswordLogin {
 		return false
 	}
 	if email != "" {
