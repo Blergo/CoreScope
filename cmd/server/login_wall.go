@@ -13,6 +13,7 @@ package main
 // route behind still applies its own rules (scopes, admin, CSRF).
 
 import (
+	"io"
 	"net/http"
 	"strings"
 )
@@ -53,9 +54,16 @@ func (s *Server) loginWallOn() bool {
 
 func (s *Server) loginWallMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.loginWallOn() && s.loginWallBlocks(w, r) {
+		if !s.loginWallOn() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.loginWallBlocks(w, r) {
 			writeError(w, http.StatusUnauthorized, "log in to use this site")
 			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w = &privateCacheWriter{ResponseWriter: w}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -99,3 +107,62 @@ func (s *Server) loginWallKnows(w http.ResponseWriter, r *http.Request) bool {
 func markLoginWall(page []byte) []byte {
 	return []byte(strings.Replace(string(page), "<html", `<html data-login-wall="1"`, 1))
 }
+
+// privateCacheWriter turns "public" into "private" in an /api/ answer's
+// Cache-Control while the wall is up. A few routes (ducting, rf-params,
+// known channels, elevation) allow shared caching; behind the wall a CDN
+// or proxy must not hand a member's answer to a visitor who is not logged
+// in. The browser's own cache keeps working (max-age stays).
+type privateCacheWriter struct {
+	http.ResponseWriter
+	done bool
+}
+
+func (p *privateCacheWriter) fix() {
+	if p.done {
+		return
+	}
+	p.done = true
+	h := p.Header()
+	if cc := h.Get("Cache-Control"); cc != "" {
+		h.Set("Cache-Control", privateCacheControl(cc))
+	}
+}
+
+// privateCacheControl replaces each public directive with private.
+func privateCacheControl(cc string) string {
+	parts := strings.Split(cc, ",")
+	for i, part := range parts {
+		if strings.EqualFold(strings.TrimSpace(part), "public") {
+			parts[i] = strings.Replace(part, strings.TrimSpace(part), "private", 1)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func (p *privateCacheWriter) WriteHeader(code int) {
+	p.fix()
+	p.ResponseWriter.WriteHeader(code)
+}
+
+func (p *privateCacheWriter) Write(b []byte) (int, error) {
+	p.fix()
+	return p.ResponseWriter.Write(b)
+}
+
+// ReadFrom keeps io.Copy on the underlying writer's ReadFrom.
+func (p *privateCacheWriter) ReadFrom(src io.Reader) (int64, error) {
+	p.fix()
+	return io.Copy(p.ResponseWriter, src)
+}
+
+// Flush keeps streaming answers working.
+func (p *privateCacheWriter) Flush() {
+	p.fix()
+	if f, ok := p.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (p *privateCacheWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
