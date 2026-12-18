@@ -228,11 +228,19 @@ func TestOIDCRefusals(t *testing.T) {
 	if ssoCode(cb) != "expired" {
 		t.Fatalf("no cookie: %s", cb.Header().Get("Location"))
 	}
-	// A state is single use.
+	// A callback without the cookie leaves the state alone, so the
+	// browser that started the login can still finish it.
 	st := loc.Query().Get("state")
 	ck := &http.Cookie{Name: oidcStateCookie, Value: st}
-	cb = f.do("GET", "/api/auth/oidc/callback?code=good&state="+url.QueryEscape(st), nil, func(r *http.Request) { r.AddCookie(ck) })
-	if ssoCode(cb) != "expired" {
+	claims := idp.baseClaims("z@example.org", "member")
+	claims["nonce"] = loc.Query().Get("nonce")
+	idp.claims = claims
+	withCookie := func(r *http.Request) { r.AddCookie(ck) }
+	if cb = f.do("GET", "/api/auth/oidc/callback?code=good&state="+url.QueryEscape(st), nil, withCookie); ssoCode(cb) != "no_account" {
+		t.Fatalf("own browser after a foreign callback: %s", cb.Header().Get("Location"))
+	}
+	// A state is single use: replaying the same callback fails.
+	if cb = f.do("GET", "/api/auth/oidc/callback?code=good&state="+url.QueryEscape(st), nil, withCookie); ssoCode(cb) != "expired" {
 		t.Fatalf("reused state: %s", cb.Header().Get("Location"))
 	}
 }
