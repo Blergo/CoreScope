@@ -296,6 +296,10 @@ func (s *Server) RegisterRoutes(r *mux.Router) {
 	// for /api/* — see docs/deployment-behind-cdn.md.
 	r.Use(cdnDetectionMiddleware)
 
+	// userManagement.requireLogin: everything but the login flow needs a
+	// session (login_wall.go). A no-op when accounts or the setting are off.
+	r.Use(s.loginWallMiddleware)
+
 	// Optional user management: routes exist only when the feature is on.
 	if s.auth != nil {
 		s.registerAuthRoutes(r)
@@ -646,7 +650,7 @@ func (s *Server) clientUserManagement() *ClientUserManagement {
 	if s.auth == nil {
 		return nil
 	}
-	return &ClientUserManagement{Enabled: true, ChannelProposals: s.auth.set.proposals.enabled, Notifications: s.auth.notify != nil, CompanionLinking: true, ObserverLogins: s.auth.set.observerLogins.enabled, RepeaterTokens: true}
+	return &ClientUserManagement{Enabled: true, ChannelProposals: s.auth.set.proposals.enabled, Notifications: s.auth.notify != nil, CompanionLinking: true, ObserverLogins: s.auth.set.observerLogins.enabled, RepeaterTokens: true, RequireLogin: s.auth.set.requireLogin}
 }
 
 func (s *Server) handleConfigAreas(w http.ResponseWriter, r *http.Request) {

@@ -1196,6 +1196,8 @@ type ClientUserManagement struct {
 	CompanionLinking bool `json:"companionLinking,omitempty"`
 	ObserverLogins   bool `json:"observerLogins,omitempty"`
 	RepeaterTokens   bool `json:"repeaterTokens,omitempty"`
+	// RequireLogin: the site is behind the login page (login_wall.go).
+	RequireLogin bool `json:"requireLogin,omitempty"`
 }
 
 // CustomizerClientConfig is the operator-side customizer-modal knobs that

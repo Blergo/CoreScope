@@ -2,7 +2,8 @@
 
 CoreScope runs without accounts by default: every page is public and settings live in
 each visitor's browser. Operators can turn on **accounts**. The dashboard stays public;
-logging in only adds things.
+logging in only adds things, unless the operator puts the whole site behind the login
+page ([Members-only site](#members-only-site-optional)).
 
 - Visitors can register with an email address, a display name and a password, and
   activate the account through a link mailed to that address.
@@ -752,6 +753,33 @@ under *My account, Observer MQTT login*, admins under *Admin, Observer logins*.
 
 Configuration, the EMQX setup and the migration steps: [Personal MQTT logins for
 observers](../observer-mqtt-logins.md).
+
+### Members-only site (optional)
+
+`"requireLogin": true` in `userManagement` puts the whole site behind the login page, for
+clubs that want their mesh data visible to members only. Default `false`.
+
+```json
+"userManagement": { "enabled": true, "requireLogin": true, "...": "..." }
+```
+
+With it on, a visitor who is not logged in sees only the login, registration, activation
+and password-reset pages; any other page sends them to log in and back to where they were
+heading afterwards. The top bar shows only the brand and *Log in* until then.
+
+The server enforces it, not just the page: without credentials, every `/api/` request and
+every WebSocket answers `401`, except
+
+- the login flow, `/api/auth/*`,
+- what the login page loads first: `/api/config/client`, `/api/config/theme` and `/api/config/cache`,
+- `/api/healthz`, for monitoring,
+- the mail webhooks (`/api/mail/*`) and broker hooks (`/api/mqtt-hook/*`), which check their own secrets,
+- static files (the page itself, scripts, styles, icons).
+
+Credentials that pass: a web session, a device token of an active account (CoreDrive RX
+keeps working; its scopes still apply on the routes that check them) and the operator API key.
+Registration stays open: anyone who can receive mail at an address can make an account
+and get in. Disable unwanted accounts in the admin area.
 
 ### Backups
 

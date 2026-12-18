@@ -528,6 +528,8 @@
       "webhookSecret": ""
     },
     "repeaterClaimApproval": "open",
+    "_comment_requireLogin": "requireLogin true puts the whole site behind the login page: without a session, device token or API key only the account pages, the login flow, /api/config/client|theme|cache, /api/healthz and the webhooks answer; every other /api/ request and every WebSocket gets 401. Default false (the dashboard stays public). See docs/user-guide/accounts.md, Members-only site.",
+    "requireLogin": false,
     "channelProposals": {
       "enabled": false,
       "maxPending": 100,

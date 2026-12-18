@@ -36,7 +36,8 @@ function loadAuthHelpers(ctx) {
   return { say: vm.runInContext('(' + say[0] + ')', ctx), errText: vm.runInContext('(' + err[0] + ')', ctx) };
 }
 
-function makeEnv(routes) {
+function makeEnv(routes, opts) {
+  opts = opts || {};
   const els = {};
   const events = [];
   const mkEl = (id) => ({
@@ -58,6 +59,14 @@ function makeEnv(routes) {
     addEventListener() {},
     body: { appendChild(el) { els[el.id] = el; } },
   };
+  // opts.wall: index.html carries data-login-wall (userManagement.requireLogin).
+  const htmlClasses = new Set();
+  if (opts.wall !== undefined) {
+    doc.documentElement = {
+      getAttribute(a) { return a === 'data-login-wall' && opts.wall ? '1' : null; },
+      classList: { toggle(c, on) { if (on) htmlClasses.add(c); else htmlClasses.delete(c); } },
+    };
+  }
   const calls = [];
   const win = {
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
@@ -67,9 +76,10 @@ function makeEnv(routes) {
     MeshConfigReady: Promise.resolve(),
   };
   win.window = win;
-  const loc = { hash: '#/account' };
+  const loc = { hash: opts.hash || '#/account' };
+  const history = { replaceState(_s, _t, h) { loc.hash = h; } };
   const ctx = {
-    window: win, document: doc, console, Promise, JSON, String, Object, location: loc,
+    window: win, document: doc, console, Promise, JSON, String, Object, location: loc, history,
     setTimeout, clearTimeout,
     CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
     escapeHtml: loadEscapeHtml(),
@@ -83,12 +93,69 @@ function makeEnv(routes) {
   vm.createContext(ctx);
   loadApiBase(ctx);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/auth.js'), 'utf8'), ctx);
-  return { win, els, events, calls, loc };
+  return { win, els, events, calls, loc, htmlClasses };
 }
 
 const ME = { id: 1, email: 'a@b.c', displayName: 'Ann', role: 'user', csrfToken: 'tok123' };
 
 console.log('auth.js');
+
+test('login wall: no marker, the gate never takes a route', async () => {
+  const env = makeEnv(() => ({ status: 401, body: {} }), { wall: false, hash: '#/nodes' });
+  let renavs = 0;
+  assert.strictEqual(env.win.CSAuth.gate(() => renavs++), false, 'no wait before the session is known');
+  await env.win.CSAuth.ready();
+  assert.strictEqual(env.win.CSAuth.gate(() => renavs++), false);
+  assert.strictEqual(renavs, 0);
+  assert.strictEqual(env.loc.hash, '#/nodes');
+  assert(!env.htmlClasses.has('cs-walled'));
+});
+
+test('login wall: a logged-out visitor is held, then sent to login with next', async () => {
+  const env = makeEnv(() => ({ status: 401, body: {} }), { wall: true, hash: '#/nodes?region=LBA' });
+  let renavs = 0;
+  assert.strictEqual(env.win.CSAuth.gate(() => renavs++), true, 'held until the session is known');
+  assert.strictEqual(env.win.CSAuth.gate(() => renavs++), true);
+  await env.win.CSAuth.ready();
+  await Promise.resolve();
+  assert.strictEqual(renavs, 1, 'one re-run however many navigations were held');
+  assert.strictEqual(env.win.CSAuth.gate(() => renavs++), true);
+  assert.strictEqual(env.loc.hash, '#/account/login?next=' + encodeURIComponent('#/nodes?region=LBA'));
+  assert(env.htmlClasses.has('cs-walled'), 'navigation hidden');
+});
+
+test('login wall: account pages stay open, a member passes', async () => {
+  const out = makeEnv(() => ({ status: 401, body: {} }), { wall: true, hash: '#/account/register' });
+  await out.win.CSAuth.ready();
+  assert.strictEqual(out.win.CSAuth.gate(() => {}), false);
+  out.loc.hash = '#/account/reset?token=x';
+  assert.strictEqual(out.win.CSAuth.gate(() => {}), false);
+
+  const env = makeEnv((u) => u === '/api/auth/me' ? { status: 200, body: ME } : null, { wall: true, hash: '#/map' });
+  await env.win.CSAuth.ready();
+  assert.strictEqual(env.win.CSAuth.gate(() => {}), false);
+  assert.strictEqual(env.loc.hash, '#/map');
+  assert(!env.htmlClasses.has('cs-walled'));
+});
+
+test('login wall: losing the session sends the page to login', async () => {
+  const env = makeEnv((u) => u === '/api/auth/me' ? { status: 200, body: ME } : null, { wall: true, hash: '#/live' });
+  await env.win.CSAuth.ready();
+  env.win.CSAuth.setUser(null);
+  assert.strictEqual(env.loc.hash, '#/account/login?next=' + encodeURIComponent('#/live'));
+  assert(env.htmlClasses.has('cs-walled'));
+});
+
+test('safeNext keeps in-app routes only', () => {
+  const env = makeEnv(() => null, { wall: true });
+  const n = env.win.CSAuth.safeNext;
+  assert.strictEqual(n('#/nodes/abc?x=1'), '#/nodes/abc?x=1');
+  for (const bad of ['https://evil.example', '//evil.example', '#/account/login', '#/account', 'javascript:alert(1)',
+    '#/a b', '#/a\\b', null, undefined, '#/' + 'x'.repeat(300)]) {
+    assert.strictEqual(n(bad), '#/home', String(bad));
+  }
+});
+
 
 test('inert when the server does not advertise userManagement', async () => {
   const calls = [];
@@ -392,13 +459,36 @@ function loadAccount(hash, routes, extraWin) {
   Object.assign(CSAuth, loadAuthHelpers(ctx));
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/page-tabs.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/account.js'), 'utf8'), ctx);
-  return { setRequest(f) { override = f; }, doc, t: ctx.window.CSAccount._test, els, calls, loc, user, pages, logouts, replaced, pushed,
+  return { CSAuth, setRequest(f) { override = f; }, doc, t: ctx.window.CSAccount._test, els, calls, loc, user, pages, logouts, replaced, pushed,
     setLogout(r) { logoutResult = r; },
     fire(detail) { user.current = detail; if (listeners['cs-auth-changed']) listeners['cs-auth-changed']({ detail }); } };
 }
 const submitForm = async (env, formId) => {
   await env.els[formId].handlers.submit({ preventDefault() {} });
 };
+
+test('login returns to ?next (through the real safeNext), else to #/account', async () => {
+  const real = makeEnv(() => null, { wall: true }).win.CSAuth.safeNext;
+  const ok = () => ({ ok: true, status: 200, data: ME });
+  for (const [hash, want] of [
+    ['#/account/login?next=' + encodeURIComponent('#/map?layer=topo'), '#/map?layer=topo'],
+    ['#/account/login?next=' + encodeURIComponent('https://evil.example'), '#/home'],
+    ['#/account/login', '#/account'],
+  ]) {
+    const env = loadAccount(hash, ok);
+    env.CSAuth.safeNext = real;
+    let html = '';
+    env.t.views.login({ set innerHTML(v) { html = v; }, get innerHTML() { return html; } });
+    await submitForm(env, 'loginForm');
+    assert.strictEqual(env.loc.hash, want, hash);
+  }
+});
+
+test('app.js navigate asks the login wall first', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
+  const body = src.slice(src.indexOf('function navigate() {'), src.indexOf('function navigate() {') + 400);
+  assert(/CSAuth\.gate\(navigate\)\) return;/.test(body), 'gate not called at the top of navigate');
+});
 
 test('profile view escapes email and session fields', () => {
   const env = loadAccount('#/account', () => ({}));

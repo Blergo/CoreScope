@@ -404,7 +404,7 @@ func main() {
 	absPublic, _ := filepath.Abs(publicDir)
 	if _, err := os.Stat(absPublic); err == nil {
 		fs := http.FileServer(http.Dir(absPublic))
-		router.PathPrefix("/").Handler(wsOrStatic(hub, spaHandler(absPublic, fs, os.Getenv(siteURLEnv))))
+		router.PathPrefix("/").Handler(wsOrStatic(hub, spaHandler(absPublic, fs, os.Getenv(siteURLEnv), spaOptions{loginWall: srv.loginWallOn()})))
 		log.Printf("[static] serving %s", absPublic)
 	} else {
 		log.Printf("[static] directory %s not found — API-only mode", absPublic)
@@ -648,7 +648,15 @@ func main() {
 // siteURL is CORESCOPE_URL (see site_url.go): when valid, __CORESCOPE_URL__ is
 // replaced with it at the same time; otherwise og:url is dropped then and each
 // response fills in the rest with the origin the request reached.
-func spaHandler(root string, fs http.Handler, siteURL string) http.Handler {
+// spaOptions are optional settings of spaHandler.
+type spaOptions struct {
+	// loginWall marks index.html (data-login-wall on <html>) so the page
+	// knows at once that userManagement.requireLogin is on, without
+	// holding up the first route on sites without it (login_wall.go).
+	loginWall bool
+}
+
+func spaHandler(root string, fs http.Handler, siteURL string, opts ...spaOptions) http.Handler {
 	// Pre-process every top-level page, index.html and the tool pages
 	// (area-map.html, geofilter-builder.html): replace __BUST__ with a
 	// cache-bust timestamp, so each loads the scripts of this start.
@@ -664,6 +672,11 @@ func spaHandler(root string, fs http.Handler, siteURL string) http.Handler {
 			pages[p] = withoutOGURL(body)
 		}
 		log.Printf("[static] site URL: %s unset or invalid, no og:url and using each request's origin", siteURLEnv)
+	}
+	if len(opts) > 0 && opts[0].loginWall {
+		if body, ok := pages["/index.html"]; ok {
+			pages["/index.html"] = markLoginWall(body)
+		}
 	}
 	indexHTML, ok := pages["/index.html"]
 	if !ok {
